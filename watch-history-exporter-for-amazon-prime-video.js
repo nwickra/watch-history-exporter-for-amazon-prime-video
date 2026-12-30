@@ -9,7 +9,22 @@
 		outputFilename: `watch-history-export-${Date.now()}`,
 		/** When true, format epoch ms into "yyyy-mm-dd hh:mm:ss.000". Otherwise, output the raw epoch milliseconds value */
 		formatDates: true,
+		/** First day to export, as 'yyyy-mm-dd' in your local time. Leave '' for no lower limit */
+		startDate: '2026-01-01',
+		/** Last day to export (inclusive), as 'yyyy-mm-dd' in your local time. Leave '' for no upper limit */
+		endDate: '2026-12-31',
 	};
+
+	/** The time frame as epoch milliseconds */
+	const START_MS = OPTION.startDate ? new Date(`${OPTION.startDate}T00:00:00`).getTime() : -Infinity;
+	const END_MS = OPTION.endDate ? new Date(`${OPTION.endDate}T23:59:59.999`).getTime() : Infinity;
+
+	if (Number.isNaN(START_MS) || Number.isNaN(END_MS) || START_MS > END_MS) {
+		throw new Error('Invalid startDate or endDate');
+	}
+
+	/** Set once an item older than startDate is seen, so scrolling can stop */
+	let reachedStart = false;
 
 	/** Delimiters for the CSV file */
 	const DELIMITER = {
@@ -105,6 +120,13 @@
 	const toDateTimeString = (ts) =>
 		OPTION.formatDates ? new Date(ts).toISOString().slice(0, -1).split('T').join(' ') : ts;
 
+	/** Returns true if a timestamp is inside the time frame. Also notes when we have gone past its start */
+	const isInRange = (ts) => {
+		if (ts < START_MS) reachedStart = true;
+
+		return ts >= START_MS && ts <= END_MS;
+	};
+
 	/** Loop through the watch history items and add them to the watchHistoryItems array */
 	const processWatchHistoryItems = (dateSections) => {
 		for (const dateSection of dateSections) {
@@ -122,6 +144,8 @@
 					logMsgs.push(`\t\t⤷ [${type}] ${title}`);
 
 					for (const episode of itemOfToday.children) {
+						if (!isInRange(episode?.time)) continue;
+
 						const episodeTitle = decodeHtmlEntities(episode?.title?.text);
 
 						logMsgs.push(`\t\t\t⤷ ${episodeTitle}`);
@@ -141,6 +165,8 @@
 
 					continue;
 				}
+
+				if (!isInRange(itemOfToday?.time)) continue;
 
 				const type = MSG.value.movie;
 
@@ -269,9 +295,13 @@
 
 		return new Promise((resolve) => {
 			const autoScrollInterval = setInterval(() => {
-				if (!document.body.querySelector('div[data-automation-id=activity-history-items] > div > noscript')) {
+				if (
+					reachedStart ||
+					!document.body.querySelector('div[data-automation-id=activity-history-items] > div > noscript')
+				) {
 					clearInterval(autoScrollInterval);
 					resolve();
+					return;
 				}
 
 				window.scrollTo(0, document.body.scrollHeight);
